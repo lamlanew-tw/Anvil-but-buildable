@@ -125,7 +125,7 @@ That gap comes from the protocol. Most agents call tools one at a time through t
 
 ## Install
 
-Download the latest macOS disk image from [GitHub Releases](https://github.com/lamlanew-tw/Anvil-but-buildable/releases/latest). Each successful build on `main` publishes a new release with an `Anvil.dmg` installer.
+Download the latest macOS disk image from [GitHub Releases](https://github.com/lamlanew-tw/Anvil-but-buildable/releases/latest). Each successful build on `main` or manually dispatched build publishes a new release with an `Anvil.dmg` installer.
 
 Open `Anvil.dmg` and drag **Anvil** to **Applications**. This build is ad-hoc signed and not notarized, so macOS may require you to Control-click the app, choose **Open**, and confirm the first launch.
 
