@@ -28,5 +28,16 @@ jobs:
           git fetch upstream main
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git merge --no-edit upstream/main
+          git merge --no-edit -X theirs upstream/main
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("Anvil/Brain/GeminiWebClient.swift")
+          source = path.read_text()
+          old = "    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }"
+          new = "    nonisolated subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }"
+          if new not in source:
+              if source.count(old) != 1:
+                  raise SystemExit("Could not apply the nonisolated safe-subscript build fix.")
+              path.write_text(source.replace(old, new, 1))
           git push origin main
