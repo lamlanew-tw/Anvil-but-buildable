@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,9 +29,31 @@ jobs:
           -derivedDataPath build build
           CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 
-      - name: Upload app bundle
+      - name: Package disk image
+        run: |
+          mkdir -p dmg-root
+          cp -R build/Build/Products/Debug/Anvil.app dmg-root/Anvil.app
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname "Anvil" -srcfolder dmg-root -ov -format UDZO Anvil.dmg
+
+      - name: Upload disk image
         uses: actions/upload-artifact@v4
         with:
-          name: Anvil-macos
-          path: build/Build/Products/Debug/Anvil.app
+          name: Anvil-macos-dmg
+          path: Anvil.dmg
           if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(sed -n 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' project.yml | head -n1)"
+          if [ -z "$VERSION" ]; then
+            echo "Could not read MARKETING_VERSION from project.yml" >&2
+            exit 1
+          fi
+          TAG="v${VERSION}-build.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" Anvil.dmg \
+            --title "Anvil ${TAG}" \
+            --notes "Automated macOS build from commit ${GITHUB_SHA}. Open Anvil.dmg and drag Anvil to Applications. This build is ad-hoc signed and not notarized."

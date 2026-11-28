@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
 
 concurrency:
@@ -23,12 +24,21 @@ jobs:
           fetch-depth: 0
 
       - name: Merge upstream main
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          PRE_SYNC_HEAD="$(git rev-parse HEAD)"
+          mkdir -p "$RUNNER_TEMP/local-workflows"
+          cp .github/workflows/build.yml "$RUNNER_TEMP/local-workflows/build.yml"
+          cp .github/workflows/sync-upstream.yml "$RUNNER_TEMP/local-workflows/sync-upstream.yml"
           git remote add upstream https://github.com/deeeeone/Anvil.git
           git fetch upstream main
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git merge --no-edit -X theirs upstream/main
+          mkdir -p .github/workflows
+          cp "$RUNNER_TEMP/local-workflows/build.yml" .github/workflows/build.yml
+          cp "$RUNNER_TEMP/local-workflows/sync-upstream.yml" .github/workflows/sync-upstream.yml
           python3 - <<'PY'
           from pathlib import Path
 
@@ -41,4 +51,11 @@ jobs:
                   raise SystemExit("Could not apply the nonisolated safe-subscript build fix.")
               path.write_text(source.replace(old, new, 1))
           PY
+          git add .github/workflows/build.yml .github/workflows/sync-upstream.yml Anvil/Brain/GeminiWebClient.swift
+          if ! git diff --cached --quiet; then
+            git commit -m "Preserve build workflows and compatibility after upstream sync"
+          fi
           git push origin main
+          if [ "$PRE_SYNC_HEAD" != "$(git rev-parse HEAD)" ]; then
+            gh workflow run build.yml --ref main
+          fi

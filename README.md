@@ -125,9 +125,11 @@ That gap comes from the protocol. Most agents call tools one at a time through t
 
 ## Install
 
-There are no signed release builds yet ([roadmap](ROADMAP.md)), so build from source.
+Download the latest macOS disk image from [GitHub Releases](https://github.com/lamlanew-tw/Anvil-but-buildable/releases/latest). Each successful build on `main` publishes a new release with an `Anvil.dmg` installer.
 
-**Requirements:** macOS 15 or later, Xcode 26 or later, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+Open `Anvil.dmg` and drag **Anvil** to **Applications**. This build is ad-hoc signed and not notarized, so macOS may require you to Control-click the app, choose **Open**, and confirm the first launch.
+
+To build from source, requirements are macOS 15 or later, Xcode 26 or later, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```bash
 git clone https://github.com/heurica-labs/anvil.git
