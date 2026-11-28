@@ -40,4 +40,5 @@ jobs:
               if source.count(old) != 1:
                   raise SystemExit("Could not apply the nonisolated safe-subscript build fix.")
               path.write_text(source.replace(old, new, 1))
+          PY
           git push origin main
