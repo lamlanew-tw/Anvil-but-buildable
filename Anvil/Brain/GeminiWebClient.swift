@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Gemini's own web endpoint (the protocol used by HanaokaYuzu/Gemini-API), implemented here.
 /// One instance belongs to one account; cookies are merged back as Google rotates them.

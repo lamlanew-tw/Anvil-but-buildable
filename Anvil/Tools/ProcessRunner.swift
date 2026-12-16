@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 nonisolated struct ProcessOutput: Sendable {
     var status: Int32
@@ -44,6 +45,11 @@ nonisolated final class OutputBuffer: @unchecked Sendable {
     var droppedChars: Int { lock.withLock { dropped } }
 }
 
+#if os(Windows)
+/// Windows has no SIGKILL; killTree ignores the signal there and always force-ends the tree.
+let SIGKILL: Int32 = 9
+#endif
+
 nonisolated enum ProcessRunner {
     static var basePath: String {
         let h = Paths.home.path
@@ -70,9 +76,63 @@ nonisolated enum ProcessRunner {
         await stream(executable, args, stdin: stdin, cwd: cwd, timeout: timeout, onOutput: nil)
     }
 
+    /// The shell that runs shell-tool commands: zsh on the Mac, /bin/sh on Linux, and on Windows PowerShell 7 (pwsh),
+    /// then Windows PowerShell, then cmd.
+    static var shellPath: String {
+#if canImport(Darwin)
+        "/bin/zsh"
+#elseif os(Windows)
+        windowsShell.path
+#else
+        "/bin/sh"
+#endif
+    }
+
+    /// The shell's name as the model should hear it ("zsh", "sh", "PowerShell 7 (pwsh)", "Windows PowerShell", "cmd").
+    static var shellName: String {
+#if canImport(Darwin)
+        "zsh"
+#elseif os(Windows)
+        windowsShell.name
+#else
+        "sh"
+#endif
+    }
+
+    /// The program and arguments that run `command` in that shell.
+    static func shellInvocation(_ command: String) -> (path: String, args: [String]) {
+#if os(Windows)
+        let s = windowsShell
+        if s.isCmd { return (s.path, ["/d", "/s", "/c", command]) }
+        return (s.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command])
+#else
+        return (shellPath, ["-c", command])
+#endif
+    }
+
+#if os(Windows)
+    /// Found once: the first of pwsh.exe and powershell.exe on PATH, else cmd.exe (%ComSpec%).
+    static let windowsShell: (path: String, name: String, isCmd: Bool) = {
+        let env = ProcessInfo.processInfo.environment
+        let dirs = (env["Path"] ?? env["PATH"] ?? "").split(separator: ";").map(String.init)
+        func find(_ exe: String) -> String? {
+            for d in dirs where !d.isEmpty {
+                let p = URL(fileURLWithPath: d).appendingPathComponent(exe).path
+                if FileManager.default.isExecutableFile(atPath: p) { return p }
+            }
+            return nil
+        }
+        if let p = find("pwsh.exe") { return (p, "PowerShell 7 (pwsh)", false) }
+        if let p = find("powershell.exe") { return (p, "Windows PowerShell", false) }
+        let cmd = env["ComSpec"] ?? env["COMSPEC"] ?? #"C:\Windows\System32\cmd.exe"#
+        return (cmd, "cmd", true)
+    }()
+#endif
+
     /// Runs a shell command in `cwd`, calling `onOutput` with chunks as they arrive. Stops (whole process tree) on timeout or task cancellation.
     static func shell(_ command: String, cwd: URL, timeout: Double, onOutput: (@Sendable (String) -> Void)? = nil) async -> ProcessOutput {
-        await stream("/bin/zsh", ["-c", command], cwd: cwd, timeout: timeout, onOutput: onOutput)
+        let (path, args) = shellInvocation(command)
+        return await stream(path, args, cwd: cwd, timeout: timeout, onOutput: onOutput)
     }
 
     static func stream(_ executable: String, _ args: [String], stdin: String? = nil, cwd: URL? = nil, timeout: Double,
@@ -92,6 +152,7 @@ nonisolated enum ProcessRunner {
         let group = DispatchGroup()
         for (pipe, buf) in [(out, outBuf), (err, errBuf)] {
             group.enter()
+#if canImport(Darwin)
             pipe.fileHandleForReading.readabilityHandler = { h in
                 let d = h.availableData
                 if d.isEmpty { h.readabilityHandler = nil; group.leave(); return }
@@ -99,6 +160,13 @@ nonisolated enum ProcessRunner {
                 buf.append(s)
                 onOutput?(s)
             }
+#else
+            PipeReader.start(pipe.fileHandleForReading, onData: { d in
+                let s = String(decoding: d, as: UTF8.self)
+                buf.append(s)
+                onOutput?(s)
+            }, onEOF: { group.leave() })
+#endif
         }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<ProcessOutput, Never>) in
@@ -135,11 +203,22 @@ nonisolated enum ProcessRunner {
 
     /// Terminates a process and all its descendants (dev servers spawn children that outlive their parent).
     static func killTree(_ pid: Int32, signal sig: Int32 = SIGTERM) {
+#if os(Windows)
+        // No signals or pgrep: taskkill /T ends the whole tree, /F forces it (there is no gentle SIGTERM equivalent).
+        let t = Process()
+        t.executableURL = URL(fileURLWithPath: "C:\\Windows\\System32\\taskkill.exe")
+        t.arguments = ["/PID", "\(pid)", "/T", "/F"]
+        t.standardOutput = FileHandle.nullDevice
+        t.standardError = FileHandle.nullDevice
+        try? t.run()
+        t.waitUntilExit()
+#else
         for child in children(of: pid) { killTree(child, signal: sig) }
         kill(pid, sig)
         if sig == SIGTERM {
             DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }
         }
+#endif
     }
 
     static func children(of pid: Int32) -> [Int32] {
@@ -190,8 +269,9 @@ final class ProcessManager {
     func start(name: String, command: String, cwd: URL, owner: String? = nil) throws -> Entry {
         if let old = entry(name), old.running { throw NSError(domain: "Anvil", code: 1, userInfo: [NSLocalizedDescriptionKey: "a process named \(name) is already running; stop it first or pick another name"]) }
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-c", command]
+        let (shell, shellArgs) = ProcessRunner.shellInvocation(command)
+        p.executableURL = URL(fileURLWithPath: shell)
+        p.arguments = shellArgs
         p.environment = ProcessRunner.environment()
         p.currentDirectoryURL = cwd
         p.standardInput = FileHandle.nullDevice
@@ -200,12 +280,19 @@ final class ProcessManager {
         p.standardError = pipe
         let e = Entry(name: name, command: command, cwd: cwd, process: p)
         e.owner = owner
+#if canImport(Darwin)
         pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }
             e.output.append(String(decoding: d, as: UTF8.self))
             Task { @MainActor in self?.tick += 1 }
         }
+#else
+        PipeReader.start(pipe.fileHandleForReading, onData: { [weak self] d in
+            e.output.append(String(decoding: d, as: UTF8.self))
+            Task { @MainActor in self?.tick += 1 }
+        }, onEOF: {})
+#endif
         p.terminationHandler = { [weak self] proc in
             let code = proc.terminationStatus
             Task { @MainActor in e.exitCode = code; self?.tick += 1 }

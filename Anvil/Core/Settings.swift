@@ -5,7 +5,13 @@ import Observation
 @Observable
 final class AppSettings {
     static let shared = AppSettings()
+#if SWIFT_PACKAGE && canImport(Darwin)
+    /// The anvil CLI on a Mac shares the app's settings: its own `.standard` domain would be a separate "anvil" one.
+    /// Under XCTest it keeps `.standard` (the test runner's domain) so tests never change the owner's settings.
+    @ObservationIgnored private let d = NSClassFromString("XCTestCase") == nil ? (UserDefaults(suiteName: AppInfo.bundleID) ?? .standard) : .standard
+#else
     @ObservationIgnored private let d = UserDefaults.standard
+#endif
 
     var baseURL: String { didSet { d.set(baseURL, forKey: "baseURL") } }
     var model: String { didSet { d.set(model, forKey: "model") } }
@@ -110,7 +116,8 @@ final class AppSettings {
     @ObservationIgnored private var inMemoryGemini = false
 
     static let defaultBaseURL = "https://api.experientiallabs.ai"
-    static let defaultModel = "glm-5.3-flash-uncensored"
+    /// New installs start on Rica (signed in with `anvil auth rica`). Only applies when nothing is stored yet.
+    static let defaultModel = "rica"
     static let defaultVisionModel = "glm-5.3-flash"
     static let efforts = ["low", "medium", "high", "max"]
 
@@ -185,6 +192,7 @@ final class AppSettings {
     func escalation(for model: String) -> String {
         if escalationModel.isEmpty { return "" }
         if escalationModel != "auto" { return ready(model: escalationModel) && escalationModel != model ? escalationModel : "" }
+        if Providers.provider(for: model) == .rica { return "" }   // automatic escalation would move a Rica turn to a paid model
         guard ready(.experiential) else { return "" }
         return model.hasPrefix("deepseek") ? "glm-5.3-flash-uncensored" : "deepseek-v4.1-flash-uncensored"
     }
@@ -202,6 +210,7 @@ final class AppSettings {
         case .luna: return URL(string: lunaURL) != nil
         case .gemini: return WebAccounts.shared.hasAny(.gemini) || (!geminiKey.isEmpty && URL(string: geminiURL) != nil)
         case .chatgpt: return WebAccounts.shared.hasAny(.chatgpt) || chatgptProxyConfigured
+        case .rica: return Rica.isSignedIn
         }
     }
 
@@ -226,11 +235,15 @@ final class AppSettings {
 
     var peepKeyAvailable: Bool {
         // Existence check without reading the secret.
+#if canImport(Security)
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                 kSecAttrService as String: AppInfo.peepKeychainService,
                                 kSecAttrAccount as String: AppInfo.peepKeychainAccount,
                                 kSecReturnAttributes as String: true]
         var out: AnyObject?
         return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
+#else
+        return false // TODO(linux): no Keychain, so the peep key is never found here.
+#endif
     }
 }

@@ -192,7 +192,7 @@ nonisolated enum RepoMap {
         guard let pats = rules[language] else { return [] }
         let res = pats.compactMap { try? NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
         var out: [String] = []
-        let ns = text as NSString
+        let ns = NSString(string: text)
         for (i, re) in res.enumerated() {
             for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) where m.numberOfRanges > 1 {
                 let name = ns.substring(with: m.range(at: 1))
@@ -246,12 +246,15 @@ nonisolated enum RepoMap {
 nonisolated enum Diagnostics {
     /// The command that checks one file, or nil when there is no fast check for its type.
     static func command(for url: URL) -> [String]? {
+        #if os(Windows)
+        return nil   // these checks go through /usr/bin/env and a POSIX shell, which Windows doesn't have
+        #endif
         let p = url.path
         switch url.pathExtension.lowercased() {
         case "py": return ["/usr/bin/env", "python3", "-c", "import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])", p]
         case "js", "mjs", "cjs": return ["/usr/bin/env", "node", "--check", p]
         case "json": return ["/usr/bin/env", "python3", "-c", "import json,sys; json.load(open(sys.argv[1]))", p]
-        case "sh", "bash", "zsh": return ["/bin/zsh", "-n", p]
+        case "sh", "bash", "zsh": return [ProcessRunner.shellPath, "-n", p]
         case "rb": return ["/usr/bin/env", "ruby", "-c", p]
         case "swift": return ["/usr/bin/env", "swiftc", "-parse", p]
         case "php": return ["/usr/bin/env", "php", "-l", p]
