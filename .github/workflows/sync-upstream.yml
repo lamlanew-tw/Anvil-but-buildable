@@ -56,4 +56,4 @@ jobs:
           git add -A .github/workflows Anvil/Brain/GeminiWebClient.swift
           git commit --no-edit --allow-empty
           git push origin main
-          gh workflow run build.yml --ref main
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main
