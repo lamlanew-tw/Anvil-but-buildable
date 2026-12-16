@@ -28,17 +28,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PRE_SYNC_HEAD="$(git rev-parse HEAD)"
-          mkdir -p "$RUNNER_TEMP/local-workflows"
-          cp .github/workflows/build.yml "$RUNNER_TEMP/local-workflows/build.yml"
-          cp .github/workflows/sync-upstream.yml "$RUNNER_TEMP/local-workflows/sync-upstream.yml"
-          git remote add upstream https://github.com/deeeeone/Anvil.git
+          cp -R .github/workflows "$RUNNER_TEMP/local-workflows"
+          git remote add upstream https://github.com/heurica-labs/anvil.git
           git fetch upstream main
+          UPSTREAM_HEAD="$(git rev-parse upstream/main)"
+          if git merge-base --is-ancestor "$UPSTREAM_HEAD" "$PRE_SYNC_HEAD"; then
+            echo "Fork is already up to date with upstream."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git merge --no-edit -X theirs upstream/main
-          mkdir -p .github/workflows
-          cp "$RUNNER_TEMP/local-workflows/build.yml" .github/workflows/build.yml
-          cp "$RUNNER_TEMP/local-workflows/sync-upstream.yml" .github/workflows/sync-upstream.yml
+          git merge --no-commit --no-ff -X theirs upstream/main
+          rm -rf .github/workflows
+          cp -R "$RUNNER_TEMP/local-workflows" .github/workflows
           python3 - <<'PY'
           from pathlib import Path
 
@@ -51,11 +53,7 @@ jobs:
                   raise SystemExit("Could not apply the nonisolated safe-subscript build fix.")
               path.write_text(source.replace(old, new, 1))
           PY
-          git add .github/workflows/build.yml .github/workflows/sync-upstream.yml Anvil/Brain/GeminiWebClient.swift
-          if ! git diff --cached --quiet; then
-            git commit -m "Preserve build workflows and compatibility after upstream sync"
-          fi
+          git add -A .github/workflows Anvil/Brain/GeminiWebClient.swift
+          git commit --no-edit --allow-empty
           git push origin main
-          if [ "$PRE_SYNC_HEAD" != "$(git rev-parse HEAD)" ]; then
-            gh workflow run build.yml --ref main
-          fi
+          gh workflow run build.yml --ref main
